@@ -6,9 +6,11 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.mezon.backend.dto.AIGeneratedQuestionRequest;
 import com.mezon.backend.dto.ParsedQuestionDTO;
 import com.mezon.backend.dto.QuestionRequest;
 import com.mezon.backend.dto.QuestionResponse;
+import com.mezon.backend.dto.AnswerRequest;
 import com.mezon.backend.entity.Answer;
 import com.mezon.backend.entity.Question;
 import com.mezon.backend.repository.AnswerRepository;
@@ -133,5 +135,34 @@ public class QuestionService {
                 questionRequest.answers());
 
         return new QuestionResponse(question, answers);
+    }
+
+    public int saveQuestionsFromAI(AIGeneratedQuestionRequest request) {
+        return transactionTemplate.execute(status -> {
+            int savedCount = 0;
+            for (AIGeneratedQuestionRequest.QuestionFromAI q : request.questions()) {
+                QuestionRequest questionReq = new QuestionRequest(
+                        q.question(),
+                        q.question(),
+                        "MULTIPLE_CHOICE",
+                        q.difficulty() != null ? q.difficulty() : 2,
+                        request.subjectId(),
+                        List.of());
+
+                Question saved = questionRepository.save(questionReq);
+
+                if (saved.id() != null && q.answers() != null) {
+                    List<AnswerRequest> answerReqs = q.answers().stream()
+                            .map(a -> new AnswerRequest(
+                                    a.description(),
+                                    a.valid(),
+                                    saved.id()))
+                            .toList();
+                    answerService.saveAllAnswers(saved.id(), answerReqs);
+                }
+                savedCount++;
+            }
+            return savedCount;
+        });
     }
 }

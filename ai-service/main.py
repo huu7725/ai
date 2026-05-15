@@ -14,6 +14,7 @@ Key features:
 
 import uuid
 import json
+import base64
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 
@@ -29,13 +30,15 @@ from schemas import (
     IngestTextRequest, IngestQuestionsRequest, IngestResult,
     SearchRequest, SearchResponse, SearchResult,
     HealthResponse, VectorStatsResponse, SourceDocument,
+    ImageQuestionResponse,
 )
 from rag.vectorstore import get_vectorstore, VectorStoreManager
 from rag.loaders import load_raw_text
 from rag.chunker import chunk_documents
 from rag.chain import get_rag_chain
-from models.llm import get_llm
+from models.llm import get_llm, get_vision_llm
 from models.embeddings import get_embeddings
+from langchain_core.messages import HumanMessage
 
 settings = get_settings()
 
@@ -460,6 +463,125 @@ async def search_by_subject(
 
 
 # =============================================================================
+# Image to Question Endpoints
+# =============================================================================
+
+@app.post("/extract-questions-from-image", response_model=ImageQuestionResponse, tags=["Image"])
+async def extract_questions_from_image(
+    file: UploadFile = File(...),
+    subject: Optional[str] = Form(None),
+    topic: Optional[str] = Form(None),
+    num_questions: int = Form(5, ge=1, le=20),
+):
+    """Extract multiple-choice questions from an uploaded image using vision AI."""
+    try:
+        contents = await file.read()
+        image_base64 = base64.b64encode(contents).decode("utf-8")
+
+        mime_type = file.content_type or "image/jpeg"
+        image_data_uri = f"data:{mime_type};base64,{image_base64}"
+
+        vision_llm = get_vision_llm(temperature=0.2)
+
+        prompt = f"""Ban la mot chuyen gia tao cau hoi trac nghiem. Tu hinh anh duoc cung cap, hay trich xuat noi dung va tao ra {num_questions} cau hoi trac nghiem.
+
+Yeu cau:
+- Moi cau hoi phai co 4 dap an (A, B, C, D), trong do co dung 1 dap an dung.
+- Cac dap an sai phai hop ly, khong qua roi rang la sai.
+- Neu hinh anh chua noi dung tieng Viet, tao cau hoi tieng Viet.
+- Neu hinh anh chua cong thuc toan, giu nguyen ky hieu toan.
+- Moi cau hoi co the co giai thich ngan gon cho dap an dung.
+
+Tra loi bang JSON voi format:
+{{
+  "raw_text": "Noi dung text duoc trich xuat tu anh",
+  "questions": [
+    {{
+      "question": "Noi dung cau hoi",
+      "subject": "Mon hoc (neu nhan biet duoc, vi du: Toan, Ly, Hoa, Sinh, Su, Dia, Tieng Anh, ...)",
+      "topic": "Chu de (neu nhan biet duoc, vi du: Phuong trinh, Dao dong, ...)",
+      "difficulty": 1,
+      "answers": [
+        {{"description": "Dap an A", "valid": false}},
+        {{"description": "Dap an B", "valid": true}},
+        {{"description": "Dap an C", "valid": false}},
+        {{"description": "Dap an D", "valid": false}}
+      ],
+      "explanation": "Giai thich ngan gon tai sao dap an dung la dung"
+    }}
+  ]
+}}
+
+Chi tra loi JSON, khong giai thich them."""
+
+        if settings.vision_provider == "openai":
+            message = HumanMessage(
+                content=[
+                    {"type": "text", "text": prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": image_data_uri},
+                    },
+                ]
+            )
+        else:
+            message = HumanMessage(
+                content=[
+                    {"type": "text", "text": prompt},
+                    {"type": "image", "data": image_base64},
+                ]
+            )
+
+        response = await asyncio.to_thread(lambda: vision_llm.invoke([message]))
+
+        if hasattr(response, "content"):
+            response_text = response.content
+        elif isinstance(response, str):
+            response_text = response
+        else:
+            response_text = str(response)
+
+        response_text = response_text.strip()
+        if response_text.startswith("```"):
+            lines = response_text.split("\n")
+            response_text = "\n".join(lines[1:] if lines[0].startswith("```") else lines)
+            if response_text.endswith("```"):
+                response_text = response_text[:-3]
+
+        try:
+            result = json.loads(response_text)
+        except json.JSONDecodeError:
+            import re
+            json_match = re.search(r"\{[\s\S]*\}", response_text)
+            if json_match:
+                result = json.loads(json_match.group())
+            else:
+                return ImageQuestionResponse(
+                    questions=[],
+                    raw_text="",
+                    message="Khong the parse JSON tu response. Vui long thu lai."
+                )
+
+        raw_text = result.get("raw_text", "")
+        questions = result.get("questions", [])
+
+        for q in questions:
+            if subject:
+                q["subject"] = q.get("subject") or subject
+            if topic:
+                q["topic"] = q.get("topic") or topic
+
+        return ImageQuestionResponse(
+            questions=questions,
+            raw_text=raw_text,
+            message=f"Da trich xuat {len(questions)} cau hoi tu hinh anh"
+        )
+
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Loi xu ly hinh anh: {str(e)}")
+
+
+# =============================================================================
 # Database Integration Endpoints
 # =============================================================================
 
@@ -583,6 +705,11 @@ async def startup_event():
         print(f"Ollama Model: {settings.ollama_model}")
         print(f"Embeddings: {settings.ollama_embeddings}")
     print(f"ChromaDB Dir: {settings.chroma_persist_directory}")
+    print(f"Vision Provider: {settings.vision_provider}")
+    if settings.vision_provider == "openai":
+        print(f"Vision Model: {settings.vision_openai_model}")
+    else:
+        print(f"Vision Model: {settings.vision_ollama_model}")
     print(f"DB Connected: {test_connection()}")
     print(f"Vector Store Docs: {VectorStoreManager.get_instance().count()}")
     print(f"{'='*60}\n")

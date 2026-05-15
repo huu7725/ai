@@ -95,3 +95,11 @@ class VectorStatsResponse(BaseModel):
     total_documents: int
     subjects: List[str]
     topics: List[str]
+
+
+# --- Image to Question Schemas ---
+
+class ImageQuestionResponse(BaseModel):
+    questions: List[dict]
+    raw_text: Optional[str] = None
+    message: str

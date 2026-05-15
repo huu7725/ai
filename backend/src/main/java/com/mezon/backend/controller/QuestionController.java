@@ -1,5 +1,6 @@
 package com.mezon.backend.controller;
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CrossOrigin;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.mezon.backend.dto.AIGeneratedQuestionRequest;
 import com.mezon.backend.dto.QuestionRequest;
 import com.mezon.backend.dto.QuestionResponse;
 import com.mezon.backend.entity.Question;
@@ -69,5 +71,22 @@ public class QuestionController {
             return ResponseEntity.ok("Question deleted successfully");
         }
         return ResponseEntity.notFound().build();
+    }
+
+    @PostMapping("/batch-from-ai")
+    public ResponseEntity<Map<String, Object>> saveQuestionsFromAI(@RequestBody AIGeneratedQuestionRequest request) {
+        try {
+            int savedCount = questionService.saveQuestionsFromAI(request);
+            return ResponseEntity.ok(Map.of(
+                "success", true,
+                "savedCount", savedCount,
+                "message", "Da luu thanh cong " + savedCount + " cau hoi tu AI"
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of(
+                "success", false,
+                "message", "Loi khi luu cau hoi: " + e.getMessage()
+            ));
+        }
     }
 }

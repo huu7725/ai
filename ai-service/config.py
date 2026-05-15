@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     embedding_model: str = "nomic-embed-text"
     embedding_dim: int = 768
 
+    # Vision Model (for image-to-question)
+    vision_provider: str = "openai"
+    vision_openai_model: str = "gpt-4o-mini"
+    vision_ollama_model: str = "llava:latest"
+
     # Server
     host: str = "0.0.0.0"
     port: int = 8000
